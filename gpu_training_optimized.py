@@ -454,6 +454,27 @@ def memory_optimized_training_loop():
 
     # Expliziter Import um Konflikte zu vermeiden
     import torch
+    import os
+    import platform
+
+    # Linux-spezifische Optimierungen
+    if platform.system() == "Linux":
+        print("🐧 Linux-Optimierungen aktiviert...")
+
+        # CUDA Optimierungen für Linux
+        os.environ['CUDA_LAUNCH_BLOCKING'] = '0'  # Async CUDA calls
+        os.environ['PYTORCH_CUDA_ALLOC_CONF'] = 'max_split_size_mb:512'
+
+        # Triton Optimierungen
+        os.environ['TRITON_CACHE_DIR'] = '/tmp/triton_cache'
+        os.makedirs('/tmp/triton_cache', exist_ok=True)
+
+        # PyTorch Optimierungen
+        torch.backends.cudnn.benchmark = True  # Optimiert für konsistente Input-Größen
+        torch.backends.cuda.matmul.allow_tf32 = True  # TF32 für bessere Performance
+        torch.backends.cudnn.allow_tf32 = True
+
+        print("✅ Linux GPU-Optimierungen aktiviert")
 
     # GPU Setup Check
     if not check_gpu_setup():
@@ -490,25 +511,42 @@ def memory_optimized_training_loop():
     if training_config.use_torch_compile:
         import os
         import logging
+        import platform
 
-        # Triton Cache Fix für Windows
-        os.environ['TRITON_CACHE_DIR'] = os.path.join(os.environ.get('TEMP', 'C:\\temp'), 'triton_cache')
+        # Triton Cache Fix - Platform-spezifisch
+        if platform.system() == "Windows":
+            triton_cache_dir = os.path.join(os.environ.get('TEMP', 'C:\\temp'), 'triton_cache')
+        else:
+            # Linux/Unix - bessere Triton-Unterstützung
+            triton_cache_dir = '/tmp/triton_cache'
+
+        os.environ['TRITON_CACHE_DIR'] = triton_cache_dir
+        os.makedirs(triton_cache_dir, exist_ok=True)
+        print(f"🔧 Triton Cache: {triton_cache_dir}")
 
         # LOGGING REDUZIEREN
         logging.getLogger("triton").setLevel(logging.ERROR)
         logging.getLogger("torch._inductor").setLevel(logging.ERROR)
         logging.getLogger("torch._dynamo").setLevel(logging.ERROR)
 
-        # AGGRESSIVE DYNAMO OPTIMIZATIONS
+        # LINUX-OPTIMIERTE DYNAMO SETTINGS
         import torch._dynamo
         torch._dynamo.config.suppress_errors = True
         torch._dynamo.config.verbose = False
-        torch._dynamo.config.cache_size_limit = 1000  # Mehr Cache für bessere Performance
+        torch._dynamo.config.cache_size_limit = 2000  # Mehr Cache für Linux
+
+        # Linux-spezifische Optimierungen
+        if platform.system() == "Linux":
+            torch._dynamo.config.automatic_dynamic_shapes = True
+            torch._dynamo.config.assume_static_by_default = False
+
         print("🔧 torch.compile wird aktiviert...")
 
         try:
-            model = torch.compile(model, mode="max-autotune", fullgraph=False)
-            print("✅ torch.compile aktiviert")
+            # Linux: Verwende reduce-overhead für stabilere Compilation
+            compile_mode = "reduce-overhead" if platform.system() == "Linux" else "max-autotune"
+            model = torch.compile(model, mode=compile_mode, fullgraph=False)
+            print(f"✅ torch.compile aktiviert (mode: {compile_mode})")
         except Exception as e:
             print(f"⚠️  torch.compile Fehler: {e}")
             print("💡 Fallback: Standard PyTorch")
